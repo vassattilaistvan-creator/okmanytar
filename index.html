@@ -46,8 +46,8 @@ input[type=text],input[type=password],input[type=date],input[type=tel]{width:100
 #ov{position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .ovtop{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;color:#fff;gap:8px}
 .ovtop span{font-weight:600}
-.ovimg{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;touch-action:pan-y}
-.ovimg img{max-width:100%;max-height:100%;object-fit:contain;background:#fff}
+.ovimg{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;touch-action:none;overflow:hidden;user-select:none;-webkit-user-select:none}
+.ovimg img{max-width:100%;max-height:100%;object-fit:contain;background:#fff;transform-origin:center center;will-change:transform;-webkit-user-drag:none;pointer-events:none}
 .none{color:#fca5a5;font-size:22px;text-align:center;padding:20px}
 .chips{display:flex;gap:8px;padding:10px;overflow-x:auto}
 .chips button{flex:none;min-height:44px;background:#1f2937}.chips button.on{background:var(--ac);color:#06283d;font-weight:700}
@@ -168,15 +168,45 @@ function go(v){view=v;render();window.scrollTo(0,0)}
 async function wakeOn(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}}
 function openOv(slides,i,cop){ov={slides,i,cop:!!cop};wakeOn();drawOv()}
 function closeOv(){ov=null;$('#ovbox').innerHTML='';if(wake){wake.release().catch(()=>{});wake=null}}
-function drawOv(){if(!ov){$('#ovbox').innerHTML='';return}
+function drawOv(){zReset();if(!ov){$('#ovbox').innerHTML='';return}
   const s=ov.slides[ov.i],labels=[...new Set(ov.slides.map(x=>x.label))];
   const close=ov.cop?RO.zar:T('Bezár','Închide'),none=ov.cop?RO.nincs:T('Nincs feltöltve','Neîncărcat');
   const chips=labels.length>1?'<div class="chips">'+labels.map(l=>`<button data-act="chip" data-label="${esc(l)}" class="${l===s.label?'on':''}">${esc(l)}</button>`).join('')+'</div>':'';
   $('#ovbox').innerHTML=`<div id="ov"><div class="ovtop"><span>${esc(s.label)} · ${ov.i+1}/${ov.slides.length}</span><button data-act="closeov">✕ ${close}</button></div>
-  <div class="ovimg" data-act="tap">${s.src?`<img src="${s.src}" alt="">`:`<div class="none">${none}</div>`}</div>${chips}</div>`}
+  <div class="ovimg">${s.src?`<img src="${s.src}" alt="">`:`<div class="none">${none}</div>`}</div>${chips}</div>`}
 function ovMove(d){if(!ov)return;ov.i=Math.max(0,Math.min(ov.slides.length-1,ov.i+d));drawOv()}
-let tx=null;document.addEventListener('touchstart',e=>{tx=e.target.closest('.ovimg')?e.touches[0].clientX:null},{passive:true});
-document.addEventListener('touchend',e=>{if(tx===null||!ov)return;const dx=e.changedTouches[0].clientX-tx;tx=null;if(Math.abs(dx)>60){ovMove(dx<0?1:-1);ov.swiped=Date.now()}},{passive:true});
+/* nagyítás: két ujjal csípés, nagyítva ujjal mozgatás, dupla koppintás; 1x-esen: koppintás / húzás = lapozás */
+let Z={s:1,x:0,y:0},P=new Map(),G=null,lastTap=null,tapTimer=null;
+const zImg=()=>document.querySelector('.ovimg img'),zBox=()=>document.querySelector('.ovimg');
+function zReset(){Z={s:1,x:0,y:0};P.clear();G=null;clearTimeout(tapTimer)}
+function zApply(){const im=zImg();if(im)im.style.transform=`translate(${Z.x}px,${Z.y}px) scale(${Z.s})`}
+function zClamp(){const im=zImg(),b=zBox();if(!im||!b)return;if(Z.s<=1){Z.s=1;Z.x=0;Z.y=0;return}
+  const mx=Math.max(0,(im.clientWidth*Z.s-b.clientWidth)/2),my=Math.max(0,(im.clientHeight*Z.s-b.clientHeight)/2);
+  Z.x=Math.max(-mx,Math.min(mx,Z.x));Z.y=Math.max(-my,Math.min(my,Z.y))}
+const zCenter=()=>{const r=zBox().getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}};
+const zDist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),zMid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+function zAbout(px,py,s2,g){const c=zCenter(),s0=g.s;Z.s=s2;Z.x=(px-c.x)-(g.mx-c.x-g.ox)*(s2/s0);Z.y=(py-c.y)-(g.my-c.y-g.oy)*(s2/s0);zClamp();zApply()}
+document.addEventListener('pointerdown',e=>{if(!ov||!e.target.closest('.ovimg'))return;
+  try{e.target.closest('.ovimg').setPointerCapture(e.pointerId)}catch(x){}
+  P.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(P.size===1)G={t:'one',sx:e.clientX,sy:e.clientY,ox:Z.x,oy:Z.y,moved:false};
+  else if(P.size===2){const [a,b]=[...P.values()];G={t:'two',d:zDist(a,b),s:Z.s,mx:zMid(a,b).x,my:zMid(a,b).y,ox:Z.x,oy:Z.y,moved:true};clearTimeout(tapTimer);lastTap=null}});
+document.addEventListener('pointermove',e=>{if(!ov||!P.has(e.pointerId)||!G)return;P.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(G.t==='two'&&P.size>=2){const [a,b]=[...P.values()],m=zMid(a,b);zAbout(m.x,m.y,Math.max(1,Math.min(6,G.s*zDist(a,b)/G.d)),G)}
+  else if(G.t==='one'){const dx=e.clientX-G.sx,dy=e.clientY-G.sy;if(Math.abs(dx)>8||Math.abs(dy)>8)G.moved=true;
+    if(Z.s>1&&G.moved){Z.x=G.ox+dx;Z.y=G.oy+dy;zClamp();zApply()}}});
+function zEnd(e){if(!ov||!P.has(e.pointerId))return;const g=G,wasOne=P.size===1;P.delete(e.pointerId);
+  if(!wasOne){G=P.size?{t:'none'}:null;if(Z.s<1.05){Z={s:1,x:0,y:0};zApply()}return}
+  G=null;if(!g||g.t!=='one'||e.type==='pointercancel')return;
+  const dx=e.clientX-g.sx,dy=e.clientY-g.sy;
+  if(g.moved){if(Z.s===1&&Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy))ovMove(dx<0?1:-1);return}
+  const now=Date.now();
+  if(lastTap&&now-lastTap.t<300&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<40){clearTimeout(tapTimer);lastTap=null;
+    if(Z.s>1){Z={s:1,x:0,y:0};zApply()}else{const c=zCenter();zAbout(e.clientX,e.clientY,2.5,{s:1,mx:e.clientX,my:e.clientY,ox:0,oy:0})}return}
+  lastTap={t:now,x:e.clientX,y:e.clientY};
+  if(Z.s===1){const left=e.clientX<innerWidth/3;tapTimer=setTimeout(()=>{lastTap=null;ovMove(left?-1:1)},280)}}
+document.addEventListener('pointerup',zEnd);document.addEventListener('pointercancel',zEnd);
+document.addEventListener('wheel',e=>{if(!ov||!e.target.closest('.ovimg'))return;e.preventDefault();const s2=Math.max(1,Math.min(6,Z.s*Math.exp(-e.deltaY*.002)));zAbout(e.clientX,e.clientY,s2,{s:Z.s,mx:e.clientX,my:e.clientY,ox:Z.x,oy:Z.y})},{passive:false});
 function copSlides(carId){const c=S.cars.find(x=>x.id===carId),m=S.me,out=[];
   const grp=(label,imgs)=>{if(!imgs.length)out.push({label,src:null});else imgs.forEach(src=>out.push({label,src}))};
   grp(RO.szemelyi,m.szemelyi.imgs);grp(RO.jogositvany,m.jogositvany.imgs);if(c)grp(RO.forgalmi,c.forgalmi.imgs);return out}
@@ -190,7 +220,6 @@ const ACT={
   copcar:t=>{openOv(copSlides(t.dataset.id||null),0,true)},
   closeov:()=>closeOv(),
   chip:t=>{const i=ov.slides.findIndex(x=>x.label===t.dataset.label);if(i>=0){ov.i=i;drawOv()}},
-  tap:e=>{if(ov.swiped&&Date.now()-ov.swiped<400)return;ovMove(e.clientX<innerWidth/3?-1:1)},
   zoom:t=>{const imgs=res(t.dataset.path.split('.')).imgs,l=t.dataset.label;openOv(imgs.map(src=>({label:l,src})),+t.dataset.i,false)},
   delimg:async t=>{if(!confirm(T('Törlöd ezt a képet?','Ștergi această poză?')))return;res(t.dataset.path.split('.')).imgs.splice(+t.dataset.i,1);await save();render()},
   addcar:async()=>{const c={id:uid(),name:'',plate:'',forgalmi:{imgs:[]},itp:'',rca:'',casco:'',rovinieta:''};S.cars.push(c);await save();go({n:'car',id:c.id})},
