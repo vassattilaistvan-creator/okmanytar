@@ -41,6 +41,8 @@ input[type=text],input[type=password],input[type=date],input[type=tel]{width:100
 .th button{position:absolute;top:4px;right:4px;min-height:36px;padding:4px 10px;background:#000a;border-radius:99px}
 .mut{color:var(--mut);font-size:14px}
 .row{display:flex;gap:10px}.row>*{flex:1}
+.lang{display:flex;gap:8px;justify-content:flex-end;margin-bottom:8px}
+.lang button{min-height:36px;padding:4px 14px}.lang button.on{background:var(--ac);color:#06283d;font-weight:700}
 #ov{position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .ovtop{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;color:#fff;gap:8px}
 .ovtop span{font-weight:600}
@@ -63,6 +65,13 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const enc=new TextEncoder(),dec=new TextDecoder();
 let S=null,KEY=null,SALT=null,view={n:'home'},ov=null,wake=null,hiddenAt=0;
 
+/* ---------- nyelv: HU / RO (a rendőr mód mindig román) ---------- */
+let LANG=(()=>{try{return localStorage.getItem('okm-lang')==='ro'?'ro':'hu'}catch(e){return 'hu'}})();
+const T=(hu,ro)=>LANG==='ro'?ro:hu;
+function setLang(l){LANG=l;try{localStorage.setItem('okm-lang',l)}catch(e){}document.documentElement.lang=l;if(S)render();else showLock()}
+const langBar=()=>`<div class="lang"><button data-act="lang" data-l="hu" class="${LANG==='hu'?'on':''}">HU</button><button data-act="lang" data-l="ro" class="${LANG==='ro'?'on':''}">RO</button></div>`;
+const RO={szemelyi:'Carte de identitate',jogositvany:'Permis de conducere',forgalmi:'Certificat de înmatriculare',zar:'Închide',nincs:'Document neîncărcat'};
+
 /* ---------- tárolás: IndexedDB + AES-GCM (PIN-ből PBKDF2) ---------- */
 const db=()=>new Promise((res,rej)=>{const r=indexedDB.open('okmanytar',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function kvGet(k){const d=await db();return new Promise((res,rej)=>{const r=d.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
@@ -75,133 +84,137 @@ function lockNow(){S=null;KEY=null;ov=null;closeOv(true);$('#app').hidden=true;$
 
 /* ---------- segédek ---------- */
 const uid=()=>Math.random().toString(36).slice(2,10);
-const carName=c=>[c.name,c.plate].filter(Boolean).join(' · ')||'Új autó';
+const carName=c=>[c.name,c.plate].filter(Boolean).join(' · ')||T('Új autó','Mașină nouă');
 const today0=()=>{const d=new Date();d.setHours(0,0,0,0);return d};
 const daysLeft=d=>Math.round((new Date(d+'T00:00:00')-today0())/864e5);
-function pill(d){if(!d)return '<span class="pill">nincs megadva</span>';const n=daysLeft(d);
-  if(n<0)return `<span class="pill bad">lejárt ${-n} napja</span>`;
-  if(n===0)return '<span class="pill bad">ma jár le</span>';
-  return `<span class="pill ${n<=30?'warn':'ok'}">${n} nap · ${esc(d)}</span>`}
+function pill(d){if(!d)return `<span class="pill">${T('nincs megadva','nespecificat')}</span>`;const n=daysLeft(d);
+  if(n<0)return `<span class="pill bad">${T('lejárt '+(-n)+' napja','expirat de '+(-n)+' zile')}</span>`;
+  if(n===0)return `<span class="pill bad">${T('ma jár le','expiră azi')}</span>`;
+  return `<span class="pill ${n<=30?'warn':'ok'}">${n} ${T('nap','zile')} · ${esc(d)}</span>`}
 const LEJ=[['itp','ITP'],['rca','RCA'],['casco','CASCO'],['rovinieta','Rovinieta']];
 function items(){const L=[],m=S.me;
-  L.push({who:m.name,what:'Személyi igazolvány',d:m.szemelyi.exp,key:'me-sz'});
-  L.push({who:m.name,what:'Jogosítvány',d:m.jogositvany.exp,key:'me-jo'});
+  L.push({who:m.name,what:T('Személyi igazolvány',RO.szemelyi),d:m.szemelyi.exp,key:'me-sz'});
+  L.push({who:m.name,what:T('Jogosítvány',RO.jogositvany),d:m.jogositvany.exp,key:'me-jo'});
   for(const c of S.cars)for(const [k,n] of LEJ)L.push({who:carName(c),what:n,d:c[k],key:c.id+k});
   return L}
 function res(parts){let o;const p0=parts[0];if(p0==='me')o=S.me;else if(p0.startsWith('car:'))o=S.cars.find(c=>c.id===p0.slice(4));for(const k of parts.slice(1))o=o[k];return o}
 function fileToJpeg(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),im=new Image();
   im.onload=()=>{const M=1600,s=Math.min(1,M/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);ok(c.toDataURL('image/jpeg',.82))};
-  im.onerror=()=>{URL.revokeObjectURL(u);no(new Error('A képet nem sikerült beolvasni'))};im.src=u})}
+  im.onerror=()=>{URL.revokeObjectURL(u);no(new Error(T('A képet nem sikerült beolvasni','Imaginea nu a putut fi citită')))};im.src=u})}
 async function shareFile(name,type,text){const f=new File([text],name,{type});
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}}
   const u=URL.createObjectURL(f),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000)}
 
 /* ---------- zárolás képernyő ---------- */
 async function showLock(){const L=$('#lock');L.hidden=false;const has=await kvGet('vault');
-  if(!has){L.innerHTML=`<div class="card"><h1>Okmánytár</h1><p class="mut">Első indítás. A személyi, jogosítvány és forgalmi képei titkosítva, csak ezen a telefonon maradnak. Semmi nem megy szerverre.</p>
-  <label>Neved</label><input type="text" id="n" autocomplete="off">
-  <label>PIN-kód (legalább 4 számjegy, javaslat: 6)</label><input type="password" id="p1" inputmode="numeric" autocomplete="off">
-  <label>PIN újra</label><input type="password" id="p2" inputmode="numeric" autocomplete="off">
+  if(!has){L.innerHTML=`${langBar()}<div class="card"><h1>Okmánytár</h1><p class="mut">${T('Első indítás. A személyi, jogosítvány és forgalmi képei titkosítva, csak ezen a telefonon maradnak. Semmi nem megy szerverre.','Prima pornire. Pozele cu buletinul, permisul și talonul sunt criptate și rămân doar pe acest telefon. Nu se trimite nimic pe vreun server.')}</p>
+  <label>${T('Neved','Numele tău')}</label><input type="text" id="n" autocomplete="off">
+  <label>${T('PIN-kód (legalább 4 számjegy, javaslat: 6)','Cod PIN (minim 4 cifre, recomandat 6)')}</label><input type="password" id="p1" inputmode="numeric" autocomplete="off">
+  <label>${T('PIN újra','Repetă PIN-ul')}</label><input type="password" id="p2" inputmode="numeric" autocomplete="off">
   <p id="err" class="mut" style="color:#fca5a5"></p>
-  <button class="ac big" id="go">Létrehozás</button><p class="hint">Ha elfelejted a PIN-t, az adatok nem állíthatók helyre; újra fel kell tölteni őket.</p></div>`;
+  <button class="ac big" id="go">${T('Létrehozás','Creează')}</button><p class="hint">${T('Ha elfelejted a PIN-t, az adatok nem állíthatók helyre; újra fel kell tölteni őket.','Dacă uiți PIN-ul, datele nu pot fi recuperate; trebuie încărcate din nou.')}</p></div>`;
     $('#go').onclick=async()=>{const n=$('#n').value.trim(),a=$('#p1').value,b=$('#p2').value,e=$('#err');
-      if(!n){e.textContent='Add meg a neved.';return}if(!/^\d{4,}$/.test(a)){e.textContent='A PIN legalább 4 számjegy.';return}if(a!==b){e.textContent='A két PIN nem egyezik.';return}
-      e.textContent='Egy pillanat…';SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(a,SALT);
+      if(!n){e.textContent=T('Add meg a neved.','Introdu numele.');return}if(!/^\d{4,}$/.test(a)){e.textContent=T('A PIN legalább 4 számjegy.','PIN-ul trebuie să aibă cel puțin 4 cifre.');return}if(a!==b){e.textContent=T('A két PIN nem egyezik.','Cele două PIN-uri nu coincid.');return}
+      e.textContent=T('Egy pillanat…','Un moment…');SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(a,SALT);
       S={me:{name:n,szemelyi:{imgs:[],exp:''},jogositvany:{imgs:[],exp:''}},cars:[]};await save();
       if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();enter()}}
-  else{L.innerHTML=`<div class="card"><h1>Okmánytár</h1><label>PIN-kód</label><input type="password" id="p" inputmode="numeric" autocomplete="off">
-  <p id="err" class="mut" style="color:#fca5a5"></p><button class="ac big" id="go">Feloldás</button></div>`;
-    const go=async()=>{const e=$('#err');e.textContent='…';try{await loadVault($('#p').value);enter()}catch(x){e.textContent='Hibás PIN.';$('#p').value=''}};
+  else{L.innerHTML=`${langBar()}<div class="card"><h1>Okmánytár</h1><label>${T('PIN-kód','Cod PIN')}</label><input type="password" id="p" inputmode="numeric" autocomplete="off">
+  <p id="err" class="mut" style="color:#fca5a5"></p><button class="ac big" id="go">${T('Feloldás','Deblochează')}</button></div>`;
+    const go=async()=>{const e=$('#err');e.textContent='…';try{await loadVault($('#p').value);enter()}catch(x){e.textContent=T('Hibás PIN.','PIN greșit.');$('#p').value=''}};
     $('#go').onclick=go;$('#p').addEventListener('keydown',e=>{if(e.key==='Enter')go()});$('#p').focus()}}
 function enter(){$('#lock').hidden=true;$('#lock').innerHTML='';$('#app').hidden=false;view={n:'home'};render();window.scrollTo(0,0)}
 
 /* ---------- nézetek ---------- */
-const head=(t,back)=>`<div class="hd">${back===false?'':'<button data-act="go" data-v="home">‹</button>'}<h1>${esc(t)}</h1></div>`;
-function thumbs(imgs,path,label){if(!imgs.length)return '<p class="mut">Még nincs kép. Tölts fel egy fotót (elöl, és ha kell, hátul).</p>';
+const head=t=>`<div class="hd"><button data-act="go" data-v="home">‹</button><h1>${esc(t)}</h1></div>`;
+function thumbs(imgs,path,label){if(!imgs.length)return `<p class="mut">${T('Még nincs kép. Tölts fel egy fotót (elöl, és ha kell, hátul).','Încă nu sunt poze. Încarcă o fotografie (față și, dacă e cazul, verso).')}</p>`;
   return '<div class="grid">'+imgs.map((s,i)=>`<div class="th"><img src="${s}" alt="" data-act="zoom" data-path="${esc(path)}" data-i="${i}" data-label="${esc(label)}"><button data-act="delimg" data-path="${esc(path)}" data-i="${i}">✕</button></div>`).join('')+'</div>'}
-const addBtn=path=>`<label class="btn ac" style="display:block;text-align:center;margin:0">📷 Fotó hozzáadása<input type="file" accept="image/*" multiple hidden data-add="${esc(path)}"></label>`;
+const addBtn=path=>`<label class="btn ac" style="display:block;text-align:center;margin:0">📷 ${T('Fotó hozzáadása','Adaugă poză')}<input type="file" accept="image/*" multiple hidden data-add="${esc(path)}"></label>`;
+const nImg=n=>n+' '+T('kép',n===1?'poză':'poze');
 function vHome(){const m=S.me,L=items().filter(x=>x.d&&daysLeft(x.d)<=60).sort((a,b)=>daysLeft(a.d)-daysLeft(b.d));
-  let h=`<div class="hd"><h1>Szia, ${esc(m.name)}</h1><button data-act="go" data-v="set">⚙</button><button data-act="lock">🔒</button></div>`;
-  h+=`<button class="ac big" data-act="cop">🚔 Rendőrnek</button>`;
-  h+='<h2>Közelgő lejáratok</h2><div class="card">'+(L.length?L.map(x=>`<div class="al"><div>${esc(x.what)}<small>${esc(x.who)}</small></div>${pill(x.d)}</div>`).join(''):'<span class="mut">60 napon belül nem jár le semmi (amit megadtál).</span>')+'</div>';
-  h+='<h2>Én</h2>';
-  h+=`<button class="tile" data-act="go" data-v="doc" data-k="szemelyi"><span class="ico">🪪</span><span class="t">Személyi igazolvány<small>${m.szemelyi.imgs.length} kép</small></span>${pill(m.szemelyi.exp)}</button>`;
-  h+=`<button class="tile" data-act="go" data-v="doc" data-k="jogositvany"><span class="ico">🚗</span><span class="t">Jogosítvány<small>${m.jogositvany.imgs.length} kép</small></span>${pill(m.jogositvany.exp)}</button>`;
-  h+='<h2>Autók</h2>';
+  let h=`<div class="hd"><h1>${T('Szia','Salut')}, ${esc(m.name)}</h1><button data-act="go" data-v="set">⚙</button><button data-act="lock">🔒</button></div>`;
+  h+=`<button class="ac big" data-act="cop">🚔 ${T('Rendőrnek','Control poliție')}</button>`;
+  h+=`<h2>${T('Közelgő lejáratok','Expirări apropiate')}</h2><div class="card">`+(L.length?L.map(x=>`<div class="al"><div>${esc(x.what)}<small>${esc(x.who)}</small></div>${pill(x.d)}</div>`).join(''):`<span class="mut">${T('60 napon belül nem jár le semmi (amit megadtál).','Nimic nu expiră în următoarele 60 de zile (din ce ai introdus).')}</span>`)+'</div>';
+  h+=`<h2>${T('Én','Eu')}</h2>`;
+  h+=`<button class="tile" data-act="go" data-v="doc" data-k="szemelyi"><span class="ico">🪪</span><span class="t">${T('Személyi igazolvány',RO.szemelyi)}<small>${nImg(m.szemelyi.imgs.length)}</small></span>${pill(m.szemelyi.exp)}</button>`;
+  h+=`<button class="tile" data-act="go" data-v="doc" data-k="jogositvany"><span class="ico">🚗</span><span class="t">${T('Jogosítvány',RO.jogositvany)}<small>${nImg(m.jogositvany.imgs.length)}</small></span>${pill(m.jogositvany.exp)}</button>`;
+  h+=`<h2>${T('Autók','Mașini')}</h2>`;
   for(const c of S.cars){const soon=LEJ.map(([k])=>c[k]).filter(Boolean).sort()[0];
-    h+=`<button class="tile" data-act="go" data-v="car" data-id="${c.id}"><span class="ico">🚙</span><span class="t">${esc(carName(c))}<small>forgalmi: ${c.forgalmi.imgs.length} kép</small></span>${soon?pill(soon):''}</button>`}
-  h+='<button data-act="addcar" style="width:100%">＋ Autó hozzáadása</button>';
+    h+=`<button class="tile" data-act="go" data-v="car" data-id="${c.id}"><span class="ico">🚙</span><span class="t">${esc(carName(c))}<small>${T('forgalmi','talon')}: ${nImg(c.forgalmi.imgs.length)}</small></span>${soon?pill(soon):''}</button>`}
+  h+=`<button data-act="addcar" style="width:100%">＋ ${T('Autó hozzáadása','Adaugă mașină')}</button>`;
   return h}
-function vDoc(){const k=view.k,o=S.me[k],t=k==='szemelyi'?'Személyi igazolvány':'Jogosítvány';
-  return head(t)+`<div class="card">${thumbs(o.imgs,'me.'+k,t)}${addBtn('me.'+k)}</div><div class="card"><label>Lejárat dátuma</label><input type="date" value="${esc(o.exp)}" data-set="me.${k}.exp"><p>${pill(o.exp)}</p></div>`}
+function vDoc(){const k=view.k,o=S.me[k],t=k==='szemelyi'?T('Személyi igazolvány',RO.szemelyi):T('Jogosítvány',RO.jogositvany);
+  return head(t)+`<div class="card">${thumbs(o.imgs,'me.'+k,t)}${addBtn('me.'+k)}</div><div class="card"><label>${T('Lejárat dátuma','Data expirării')}</label><input type="date" value="${esc(o.exp)}" data-set="me.${k}.exp"><p>${pill(o.exp)}</p></div>`}
 function vCar(){const c=S.cars.find(x=>x.id===view.id),p='car:'+c.id;
   let h=head(carName(c));
-  h+=`<div class="card"><label>Autó neve (pl. Dacia Duster)</label><input type="text" value="${esc(c.name)}" data-set="${p}.name"><label>Rendszám</label><input type="text" value="${esc(c.plate)}" data-set="${p}.plate" autocapitalize="characters"></div>`;
-  h+=`<h2>Forgalmi</h2><div class="card">${thumbs(c.forgalmi.imgs,p+'.forgalmi','Forgalmi')}${addBtn(p+'.forgalmi')}</div>`;
-  h+='<h2>Lejáratok</h2><div class="card">'+LEJ.map(([k,n])=>`<label>${n} lejárata</label><input type="date" value="${esc(c[k])}" data-set="${p}.${k}"><p style="margin:6px 0 0">${pill(c[k])}</p>`).join('')+'</div>';
-  h+=`<div class="row"><button data-act="expcar" data-id="${c.id}">📤 Megosztás családnak</button><button class="bad" data-act="delcar" data-id="${c.id}">Törlés</button></div>`;
-  h+='<p class="hint">A megosztott fájl csak az autó adatait és forgalmiját tartalmazza, a személyi okmányaidat nem.</p>';return h}
-function vPick(){return head('Melyik autóval vagy?')+S.cars.map(c=>`<button class="tile" data-act="copcar" data-id="${c.id}"><span class="ico">🚙</span><span class="t">${esc(carName(c))}</span></button>`).join('')+`<button class="tile" data-act="copcar" data-id=""><span class="ico">🪪</span><span class="t">Csak személyi + jogosítvány</span></button>`}
+  h+=`<div class="card"><label>${T('Autó neve (pl. Dacia Duster)','Numele mașinii (ex. Dacia Duster)')}</label><input type="text" value="${esc(c.name)}" data-set="${p}.name"><label>${T('Rendszám','Număr de înmatriculare')}</label><input type="text" value="${esc(c.plate)}" data-set="${p}.plate" autocapitalize="characters"></div>`;
+  h+=`<h2>${T('Forgalmi',RO.forgalmi)}</h2><div class="card">${thumbs(c.forgalmi.imgs,p+'.forgalmi',T('Forgalmi',RO.forgalmi))}${addBtn(p+'.forgalmi')}</div>`;
+  h+=`<h2>${T('Lejáratok','Expirări')}</h2><div class="card">`+LEJ.map(([k,n])=>`<label>${n} ${T('lejárata','expiră la')}</label><input type="date" value="${esc(c[k])}" data-set="${p}.${k}"><p style="margin:6px 0 0">${pill(c[k])}</p>`).join('')+'</div>';
+  h+=`<div class="row"><button data-act="expcar" data-id="${c.id}">📤 ${T('Megosztás családnak','Trimite familiei')}</button><button class="bad" data-act="delcar" data-id="${c.id}">${T('Törlés','Șterge')}</button></div>`;
+  h+=`<p class="hint">${T('A megosztott fájl csak az autó adatait és forgalmiját tartalmazza, a személyi okmányaidat nem.','Fișierul trimis conține doar datele mașinii și talonul, nu actele tale personale.')}</p>`;return h}
+function vPick(){return head(T('Melyik autóval vagy?','Cu ce mașină ești?'))+S.cars.map(c=>`<button class="tile" data-act="copcar" data-id="${c.id}"><span class="ico">🚙</span><span class="t">${esc(carName(c))}</span></button>`).join('')+`<button class="tile" data-act="copcar" data-id=""><span class="ico">🪪</span><span class="t">${T('Csak személyi + jogosítvány','Doar buletin + permis')}</span></button>`}
 function vSet(){const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-  return head('Beállítások')+`<div class="card"><label>Neved</label><input type="text" value="${esc(S.me.name)}" data-set="me.name"></div>
-  <div class="card"><button style="width:100%;margin-bottom:10px" data-act="ics">📅 Lejáratok a naptárba (emlékeztetővel)</button>
-  <p class="mut" style="margin:0 0 14px">Letölt egy .ics fájlt. Megnyitva a telefon naptárába kerül minden lejárat, 30 és 7 nappal előtte figyelmeztetéssel. Ezt módosítás után újra érdemes kiadni.</p>
-  <button style="width:100%;margin-bottom:10px" data-act="importcar">📥 Autó fogadása (családtól kapott fájl)</button>
+  return head(T('Beállítások','Setări'))+`<div class="card">${langBar()}<label>${T('Neved','Numele tău')}</label><input type="text" value="${esc(S.me.name)}" data-set="me.name"></div>
+  <div class="card"><button style="width:100%;margin-bottom:10px" data-act="ics">📅 ${T('Lejáratok a naptárba (emlékeztetővel)','Expirările în calendar (cu memento)')}</button>
+  <p class="mut" style="margin:0 0 14px">${T('Letölt egy .ics fájlt. Megnyitva a telefon naptárába kerül minden lejárat, 30 és 7 nappal előtte figyelmeztetéssel. Ezt módosítás után újra érdemes kiadni.','Se creează un fișier .ics. Deschis, adaugă în calendar fiecare expirare, cu memento cu 30 și 7 zile înainte. După modificări, generează-l din nou.')}</p>
+  <button style="width:100%;margin-bottom:10px" data-act="importcar">📥 ${T('Autó fogadása (családtól kapott fájl)','Primește o mașină (fișier de la familie)')}</button>
   <input type="file" id="imp" accept=".json,application/json" hidden>
-  <button style="width:100%;margin-bottom:10px" data-act="chpin">🔑 PIN módosítása</button>
-  <button class="bad" style="width:100%" data-act="wipe">Minden adat törlése erről a telefonról</button></div>
-  ${standalone?'':'<div class="card mut">Telepítés: <b>Android</b> – böngészőmenü → „Kezdőképernyőhöz adás”. <b>iPhone</b> – Safari → Megosztás → „Főképernyőhöz adás”. Telepítve a kezdőképernyőről egy érintéssel indul, és internet nélkül is megy.</div>'}`}
+  <button style="width:100%;margin-bottom:10px" data-act="chpin">🔑 ${T('PIN módosítása','Schimbă PIN-ul')}</button>
+  <button class="bad" style="width:100%" data-act="wipe">${T('Minden adat törlése erről a telefonról','Șterge toate datele de pe acest telefon')}</button></div>
+  ${standalone?'':`<div class="card mut">${T('Telepítés: <b>Android</b> – böngészőmenü → „Kezdőképernyőhöz adás”. <b>iPhone</b> – Safari → Megosztás → „Főképernyőhöz adás”. Telepítve a kezdőképernyőről egy érintéssel indul, és internet nélkül is megy.','Instalare: <b>Android</b> – meniul browserului → „Adaugă pe ecranul principal”. <b>iPhone</b> – Safari → Partajare → „Adaugă pe ecranul principal”. Instalat, pornește cu o atingere și merge și fără internet.')}</div>`}`}
 function render(){if(!S)return;$('#app').innerHTML=({home:vHome,doc:vDoc,car:vCar,pick:vPick,set:vSet})[view.n]()}
 function go(v){view=v;render();window.scrollTo(0,0)}
 
-/* ---------- teljes képernyős megjelenítő ---------- */
+/* ---------- teljes képernyős megjelenítő (rendőr módban mindig román) ---------- */
 async function wakeOn(){try{if(navigator.wakeLock)wake=await navigator.wakeLock.request('screen')}catch(e){}}
-function openOv(slides,i){ov={slides,i};wakeOn();drawOv()}
-function closeOv(silent){ov=null;$('#ovbox').innerHTML='';if(wake){wake.release().catch(()=>{});wake=null}}
+function openOv(slides,i,cop){ov={slides,i,cop:!!cop};wakeOn();drawOv()}
+function closeOv(){ov=null;$('#ovbox').innerHTML='';if(wake){wake.release().catch(()=>{});wake=null}}
 function drawOv(){if(!ov){$('#ovbox').innerHTML='';return}
   const s=ov.slides[ov.i],labels=[...new Set(ov.slides.map(x=>x.label))];
+  const close=ov.cop?RO.zar:T('Bezár','Închide'),none=ov.cop?RO.nincs:T('Nincs feltöltve','Neîncărcat');
   const chips=labels.length>1?'<div class="chips">'+labels.map(l=>`<button data-act="chip" data-label="${esc(l)}" class="${l===s.label?'on':''}">${esc(l)}</button>`).join('')+'</div>':'';
-  $('#ovbox').innerHTML=`<div id="ov"><div class="ovtop"><span>${esc(s.label)} · ${ov.i+1}/${ov.slides.length}</span><button data-act="closeov">✕ Bezár</button></div>
-  <div class="ovimg" data-act="tap">${s.src?`<img src="${s.src}" alt="">`:'<div class="none">Nincs feltöltve</div>'}</div>${chips}</div>`}
+  $('#ovbox').innerHTML=`<div id="ov"><div class="ovtop"><span>${esc(s.label)} · ${ov.i+1}/${ov.slides.length}</span><button data-act="closeov">✕ ${close}</button></div>
+  <div class="ovimg" data-act="tap">${s.src?`<img src="${s.src}" alt="">`:`<div class="none">${none}</div>`}</div>${chips}</div>`}
 function ovMove(d){if(!ov)return;ov.i=Math.max(0,Math.min(ov.slides.length-1,ov.i+d));drawOv()}
 let tx=null;document.addEventListener('touchstart',e=>{tx=e.target.closest('.ovimg')?e.touches[0].clientX:null},{passive:true});
 document.addEventListener('touchend',e=>{if(tx===null||!ov)return;const dx=e.changedTouches[0].clientX-tx;tx=null;if(Math.abs(dx)>60){ovMove(dx<0?1:-1);ov.swiped=Date.now()}},{passive:true});
 function copSlides(carId){const c=S.cars.find(x=>x.id===carId),m=S.me,out=[];
   const grp=(label,imgs)=>{if(!imgs.length)out.push({label,src:null});else imgs.forEach(src=>out.push({label,src}))};
-  grp('Személyi',m.szemelyi.imgs);grp('Jogosítvány',m.jogositvany.imgs);if(c)grp('Forgalmi',c.forgalmi.imgs);return out}
+  grp(RO.szemelyi,m.szemelyi.imgs);grp(RO.jogositvany,m.jogositvany.imgs);if(c)grp(RO.forgalmi,c.forgalmi.imgs);return out}
 
 /* ---------- műveletek ---------- */
 const ACT={
   go:t=>go({n:t.dataset.v,k:t.dataset.k,id:t.dataset.id}),
+  lang:t=>setLang(t.dataset.l),
   lock:()=>lockNow(),
-  cop:()=>{if(S.cars.length===0)openOv(copSlides(null),0);else if(S.cars.length===1)openOv(copSlides(S.cars[0].id),0);else go({n:'pick'})},
-  copcar:t=>{openOv(copSlides(t.dataset.id||null),0)},
+  cop:()=>{if(S.cars.length===0)openOv(copSlides(null),0,true);else if(S.cars.length===1)openOv(copSlides(S.cars[0].id),0,true);else go({n:'pick'})},
+  copcar:t=>{openOv(copSlides(t.dataset.id||null),0,true)},
   closeov:()=>closeOv(),
   chip:t=>{const i=ov.slides.findIndex(x=>x.label===t.dataset.label);if(i>=0){ov.i=i;drawOv()}},
   tap:e=>{if(ov.swiped&&Date.now()-ov.swiped<400)return;ovMove(e.clientX<innerWidth/3?-1:1)},
-  zoom:t=>{const imgs=res(t.dataset.path.split('.')).imgs,l=t.dataset.label;openOv(imgs.map(src=>({label:l,src})),+t.dataset.i)},
-  delimg:async t=>{if(!confirm('Törlöd ezt a képet?'))return;res(t.dataset.path.split('.')).imgs.splice(+t.dataset.i,1);await save();render()},
+  zoom:t=>{const imgs=res(t.dataset.path.split('.')).imgs,l=t.dataset.label;openOv(imgs.map(src=>({label:l,src})),+t.dataset.i,false)},
+  delimg:async t=>{if(!confirm(T('Törlöd ezt a képet?','Ștergi această poză?')))return;res(t.dataset.path.split('.')).imgs.splice(+t.dataset.i,1);await save();render()},
   addcar:async()=>{const c={id:uid(),name:'',plate:'',forgalmi:{imgs:[]},itp:'',rca:'',casco:'',rovinieta:''};S.cars.push(c);await save();go({n:'car',id:c.id})},
-  delcar:async t=>{if(!confirm('Törlöd ezt az autót és a forgalmiját?'))return;S.cars=S.cars.filter(c=>c.id!==t.dataset.id);await save();go({n:'home'})},
+  delcar:async t=>{if(!confirm(T('Törlöd ezt az autót és a forgalmiját?','Ștergi această mașină și talonul ei?')))return;S.cars=S.cars.filter(c=>c.id!==t.dataset.id);await save();go({n:'home'})},
   expcar:async t=>{const c=S.cars.find(x=>x.id===t.dataset.id);await shareFile('auto-'+(c.plate||c.name||'adat').replace(/[^\w-]+/g,'_')+'.json','application/json',JSON.stringify({type:'okmanytar-auto',v:1,car:c}))},
   importcar:()=>$('#imp').click(),
   ics:async()=>{const z=n=>String(n).padStart(2,'0'),now=new Date(),st=now.getUTCFullYear()+z(now.getUTCMonth()+1)+z(now.getUTCDate())+'T'+z(now.getUTCHours())+z(now.getUTCMinutes())+'00Z';
     const t=s=>String(s).replace(/([,;\\])/g,'\\$1');let o=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Okmanytar//HU','CALSCALE:GREGORIAN'];
-    for(const x of items().filter(x=>x.d)){const d=x.d.replace(/-/g,'');o.push('BEGIN:VEVENT','UID:okm-'+x.key+'@okmanytar','DTSTAMP:'+st,'DTSTART;VALUE=DATE:'+d,'SUMMARY:'+t('Lejár: '+x.what+' ('+x.who+')'));
-      for(const p of ['P30D','P7D'])o.push('BEGIN:VALARM','TRIGGER:-'+p,'ACTION:DISPLAY','DESCRIPTION:'+t(x.what+' hamarosan lejár'),'END:VALARM');o.push('END:VEVENT')}
+    for(const x of items().filter(x=>x.d)){const d=x.d.replace(/-/g,'');o.push('BEGIN:VEVENT','UID:okm-'+x.key+'@okmanytar','DTSTAMP:'+st,'DTSTART;VALUE=DATE:'+d,'SUMMARY:'+t(T('Lejár: ','Expiră: ')+x.what+' ('+x.who+')'));
+      for(const p of ['P30D','P7D'])o.push('BEGIN:VALARM','TRIGGER:-'+p,'ACTION:DISPLAY','DESCRIPTION:'+t(x.what+T(' hamarosan lejár',' expiră în curând')),'END:VALARM');o.push('END:VEVENT')}
     o.push('END:VCALENDAR');await shareFile('okmanytar-lejaratok.ics','text/calendar',o.join('\r\n'))},
-  chpin:async()=>{const a=prompt('Új PIN (legalább 4 számjegy):');if(a===null)return;if(!/^\d{4,}$/.test(a)){alert('A PIN legalább 4 számjegy.');return}
-    if(prompt('Új PIN újra:')!==a){alert('A két PIN nem egyezik.');return}SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(a,SALT);await save();alert('PIN módosítva.')},
-  wipe:async()=>{if(!confirm('Minden adat törlődik erről a telefonról. Biztos?'))return;if(!confirm('Végleges, nem visszaállítható. Folytatod?'))return;await kvClear();S=null;KEY=null;$('#app').hidden=true;showLock()}
+  chpin:async()=>{const a=prompt(T('Új PIN (legalább 4 számjegy):','PIN nou (minim 4 cifre):'));if(a===null)return;if(!/^\d{4,}$/.test(a)){alert(T('A PIN legalább 4 számjegy.','PIN-ul trebuie să aibă cel puțin 4 cifre.'));return}
+    if(prompt(T('Új PIN újra:','Repetă PIN-ul nou:'))!==a){alert(T('A két PIN nem egyezik.','Cele două PIN-uri nu coincid.'));return}SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(a,SALT);await save();alert(T('PIN módosítva.','PIN schimbat.'))},
+  wipe:async()=>{if(!confirm(T('Minden adat törlődik erről a telefonról. Biztos?','Toate datele se vor șterge de pe acest telefon. Sigur?')))return;if(!confirm(T('Végleges, nem visszaállítható. Folytatod?','Definitiv, nu se poate anula. Continui?')))return;await kvClear();S=null;KEY=null;$('#app').hidden=true;showLock()}
 };
-document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const f=ACT[t.dataset.act];if(f){e.preventDefault();Promise.resolve(f.length&&t.dataset.act==='tap'?f(e):f(t)).catch(x=>alert('Hiba: '+x.message))}});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const f=ACT[t.dataset.act];if(f){e.preventDefault();Promise.resolve(t.dataset.act==='tap'?f(e):f(t)).catch(x=>alert(T('Hiba: ','Eroare: ')+x.message))}});
 document.addEventListener('change',async e=>{const t=e.target;
   if(t.dataset&&t.dataset.set){const p=t.dataset.set.split('.'),k=p.pop();res(p)[k]=t.value.trim();await save();if(view.n==='car'||view.n==='doc')render();return}
   if(t.dataset&&t.dataset.add){const o=res(t.dataset.add.split('.'));try{for(const f of t.files)o.imgs.push(await fileToJpeg(f));await save();render()}catch(x){alert(x.message)}t.value='';return}
-  if(t.id==='imp'){const f=t.files[0];if(!f)return;try{const j=JSON.parse(await f.text());if(j.type!=='okmanytar-auto'||!j.car||!j.car.id)throw new Error('Ez nem Okmánytár autófájl.');
+  if(t.id==='imp'){const f=t.files[0];if(!f)return;try{const j=JSON.parse(await f.text());if(j.type!=='okmanytar-auto'||!j.car||!j.car.id)throw new Error(T('Ez nem Okmánytár autófájl.','Acesta nu este un fișier de mașină Okmánytár.'));
     const c=j.car,n={id:String(c.id).replace(/\W/g,'').slice(0,16)||uid(),name:String(c.name||''),plate:String(c.plate||''),forgalmi:{imgs:(c.forgalmi&&Array.isArray(c.forgalmi.imgs)?c.forgalmi.imgs:[]).filter(s=>/^data:image\/jpeg;base64,/.test(s))},itp:String(c.itp||''),rca:String(c.rca||''),casco:String(c.casco||''),rovinieta:String(c.rovinieta||'')};
-    const i=S.cars.findIndex(x=>x.id===n.id);if(i>=0)S.cars[i]=n;else S.cars.push(n);await save();alert('Átvéve: '+carName(n));go({n:'home'})}catch(x){alert(x.message)}t.value=''}});
+    const i=S.cars.findIndex(x=>x.id===n.id);if(i>=0)S.cars[i]=n;else S.cars.push(n);await save();alert(T('Átvéve: ','Primit: ')+carName(n));go({n:'home'})}catch(x){alert(x.message)}t.value=''}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else if(S&&hiddenAt&&Date.now()-hiddenAt>120000)lockNow();else if(ov)wakeOn()});
+document.documentElement.lang=LANG;
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 showLock();
 </script>
