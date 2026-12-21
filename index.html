@@ -78,7 +78,25 @@ async function kvGet(k){const d=await db();return new Promise((res,rej)=>{const 
 async function kvPut(k,v){const d=await db();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
 async function kvClear(){const d=await db();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').clear();t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}
 async function derive(pin,salt){const m=await crypto.subtle.importKey('raw',enc.encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:300000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
-async function save(){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},KEY,enc.encode(JSON.stringify(S)));await kvPut('vault',{salt:SALT,iv,ct})}
+async function save(){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},KEY,enc.encode(JSON.stringify(S)));await kvPut('vault',{salt:SALT,iv,ct});pushSync().catch(()=>{})}
+
+/* ---------- push értesítés (Cloudflare) ---------- */
+const PUSH_URL='https://okmanytar-push.asus-voice-inbox.workers.dev';
+const PUSH_KEY='BGIL8uiWNqY2R0mNioU0nSqUM7Yitqh32jCkVKp5iCzX9fvbSl322TJBewpIztceGUIeBIrkHJUSvfFAnMJ9VqI';
+const pushReady=()=>PUSH_URL&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+const plusDays=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+const fireDates=list=>[...new Set(list.flatMap(x=>[-30,-7,-1].map(n=>plusDays(x.d,n))))].filter(d=>daysLeft(d)>=0).sort();
+async function pushPost(path,body){const r=await fetch(PUSH_URL+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('HTTP '+r.status);return r}
+async function pushSub(){const reg=await navigator.serviceWorker.ready;return reg.pushManager.getSubscription()}
+/* a lejáratlista (név + dátum, kép nélkül) titkosítatlanul kerül a telefonra, hogy a service worker ki tudja írni */
+async function pushSync(){if(!S||!pushReady()||!await kvGet('push'))return;const sub=await pushSub();if(!sub)return;
+  const list=items().filter(x=>x.d).map(x=>({d:x.d,what:x.what,who:x.who}));await kvPut('reminders',list);await kvPut('lang',LANG);
+  await pushPost('/subscribe',{endpoint:sub.endpoint,dates:fireDates(list)})}
+const b64bytes=s=>Uint8Array.from(atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function pushOn(){if(await Notification.requestPermission()!=='granted')throw new Error(T('Az értesítések nincsenek engedélyezve a telefonon.','Notificările nu sunt permise pe telefon.'));
+  const reg=await navigator.serviceWorker.ready;await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64bytes(PUSH_KEY)});
+  await kvPut('push',true);await pushSync()}
+async function pushOff(){const sub=pushReady()?await pushSub():null;if(sub){await pushPost('/unsubscribe',{endpoint:sub.endpoint});await sub.unsubscribe()}await kvPut('push',false);await kvPut('reminders',[])}
 async function loadVault(pin){const v=await kvGet('vault');const k=await derive(pin,v.salt);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:v.iv},k,v.ct);S=JSON.parse(dec.decode(pt));KEY=k;SALT=v.salt}
 function lockNow(){S=null;KEY=null;ov=null;closeOv(true);$('#app').hidden=true;$('#app').innerHTML='';showLock()}
 
@@ -122,7 +140,7 @@ async function showLock(){const L=$('#lock');L.hidden=false;const has=await kvGe
   <p id="err" class="mut" style="color:#fca5a5"></p><button class="ac big" id="go">${T('Feloldás','Deblochează')}</button></div>`;
     const go=async()=>{const e=$('#err');e.textContent='…';try{await loadVault($('#p').value);enter()}catch(x){e.textContent=T('Hibás PIN.','PIN greșit.');$('#p').value=''}};
     $('#go').onclick=go;$('#p').addEventListener('keydown',e=>{if(e.key==='Enter')go()});$('#p').focus()}}
-function enter(){$('#lock').hidden=true;$('#lock').innerHTML='';$('#app').hidden=false;view={n:'home'};render();window.scrollTo(0,0)}
+function enter(){$('#lock').hidden=true;$('#lock').innerHTML='';$('#app').hidden=false;view={n:'home'};render();window.scrollTo(0,0);pushSync().catch(()=>{})}
 
 /* ---------- nézetek ---------- */
 const head=t=>`<div class="hd"><button data-act="go" data-v="home">‹</button><h1>${esc(t)}</h1></div>`;
@@ -154,6 +172,9 @@ function vCar(){const c=S.cars.find(x=>x.id===view.id),p='car:'+c.id;
 function vPick(){return head(T('Melyik autóval vagy?','Cu ce mașină ești?'))+S.cars.map(c=>`<button class="tile" data-act="copcar" data-id="${c.id}"><span class="ico">🚙</span><span class="t">${esc(carName(c))}</span></button>`).join('')+`<button class="tile" data-act="copcar" data-id=""><span class="ico">🪪</span><span class="t">${T('Csak személyi + jogosítvány','Doar buletin + permis')}</span></button>`}
 function vSet(){const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
   return head(T('Beállítások','Setări'))+`<div class="card">${langBar()}<label>${T('Neved','Numele tău')}</label><input type="text" value="${esc(S.me.name)}" data-set="me.name"></div>
+  ${PUSH_URL?`<div class="card">${pushReady()?`<button class="ac" style="width:100%;margin-bottom:10px" data-act="pushon">🔔 ${T('Értesítések bekapcsolása','Activează notificările')}</button>
+  <div class="row"><button data-act="pushtest">${T('Próbaüzenet','Mesaj de test')}</button><button data-act="pushoff">${T('Kikapcsolás','Dezactivează')}</button></div>
+  <p class="mut" style="margin:10px 0 0">${T('Üzenet jön 30, 7 és 1 nappal a lejárat előtt. A szerverre csak a figyelmeztetési napok kerülnek, név és okmány nem.','Primești mesaj cu 30, 7 și 1 zile înainte de expirare. Pe server ajung doar zilele de avertizare, fără nume sau acte.')}</p>`:`<p class="mut" style="margin:0">${T('Értesítéshez telepítsd az appot a kezdőképernyőre (iPhone: iOS 16.4 vagy újabb).','Pentru notificări instalează aplicația pe ecranul principal (iPhone: iOS 16.4 sau mai nou).')}</p>`}</div>`:''}
   <div class="card"><button style="width:100%;margin-bottom:10px" data-act="ics">📅 ${T('Lejáratok a naptárba (emlékeztetővel)','Expirările în calendar (cu memento)')}</button>
   <p class="mut" style="margin:0 0 14px">${T('Letölt egy .ics fájlt. Megnyitva a telefon naptárába kerül minden lejárat, 30 és 7 nappal előtte figyelmeztetéssel. Ezt módosítás után újra érdemes kiadni.','Se creează un fișier .ics. Deschis, adaugă în calendar fiecare expirare, cu memento cu 30 și 7 zile înainte. După modificări, generează-l din nou.')}</p>
   <button style="width:100%;margin-bottom:10px" data-act="importcar">📥 ${T('Autó fogadása (családtól kapott fájl)','Primește o mașină (fișier de la familie)')}</button>
@@ -226,6 +247,9 @@ const ACT={
   delcar:async t=>{if(!confirm(T('Törlöd ezt az autót és a forgalmiját?','Ștergi această mașină și talonul ei?')))return;S.cars=S.cars.filter(c=>c.id!==t.dataset.id);await save();go({n:'home'})},
   expcar:async t=>{const c=S.cars.find(x=>x.id===t.dataset.id);await shareFile('auto-'+(c.plate||c.name||'adat').replace(/[^\w-]+/g,'_')+'.json','application/json',JSON.stringify({type:'okmanytar-auto',v:1,car:c}))},
   importcar:()=>$('#imp').click(),
+  pushon:async()=>{await pushOn();alert(T('Értesítések bekapcsolva.','Notificări activate.'))},
+  pushtest:async()=>{const sub=await pushSub();if(!sub||!await kvGet('push')){alert(T('Előbb kapcsold be az értesítéseket.','Mai întâi activează notificările.'));return}await pushSync();await pushPost('/test',{endpoint:sub.endpoint})},
+  pushoff:async()=>{await pushOff();alert(T('Értesítések kikapcsolva.','Notificări dezactivate.'))},
   ics:async()=>{const z=n=>String(n).padStart(2,'0'),now=new Date(),st=now.getUTCFullYear()+z(now.getUTCMonth()+1)+z(now.getUTCDate())+'T'+z(now.getUTCHours())+z(now.getUTCMinutes())+'00Z';
     const t=s=>String(s).replace(/([,;\\])/g,'\\$1');let o=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Okmanytar//HU','CALSCALE:GREGORIAN'];
     for(const x of items().filter(x=>x.d)){const d=x.d.replace(/-/g,'');o.push('BEGIN:VEVENT','UID:okm-'+x.key+'@okmanytar','DTSTAMP:'+st,'DTSTART;VALUE=DATE:'+d,'SUMMARY:'+t(T('Lejár: ','Expiră: ')+x.what+' ('+x.who+')'));
@@ -233,7 +257,7 @@ const ACT={
     o.push('END:VCALENDAR');await shareFile('okmanytar-lejaratok.ics','text/calendar',o.join('\r\n'))},
   chpin:async()=>{const a=prompt(T('Új PIN (legalább 4 számjegy):','PIN nou (minim 4 cifre):'));if(a===null)return;if(!/^\d{4,}$/.test(a)){alert(T('A PIN legalább 4 számjegy.','PIN-ul trebuie să aibă cel puțin 4 cifre.'));return}
     if(prompt(T('Új PIN újra:','Repetă PIN-ul nou:'))!==a){alert(T('A két PIN nem egyezik.','Cele două PIN-uri nu coincid.'));return}SALT=crypto.getRandomValues(new Uint8Array(16));KEY=await derive(a,SALT);await save();alert(T('PIN módosítva.','PIN schimbat.'))},
-  wipe:async()=>{if(!confirm(T('Minden adat törlődik erről a telefonról. Biztos?','Toate datele se vor șterge de pe acest telefon. Sigur?')))return;if(!confirm(T('Végleges, nem visszaállítható. Folytatod?','Definitiv, nu se poate anula. Continui?')))return;await kvClear();S=null;KEY=null;$('#app').hidden=true;showLock()}
+  wipe:async()=>{if(!confirm(T('Minden adat törlődik erről a telefonról. Biztos?','Toate datele se vor șterge de pe acest telefon. Sigur?')))return;if(!confirm(T('Végleges, nem visszaállítható. Folytatod?','Definitiv, nu se poate anula. Continui?')))return;await pushOff().catch(()=>{});await kvClear();S=null;KEY=null;$('#app').hidden=true;showLock()}
 };
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;const f=ACT[t.dataset.act];if(f){e.preventDefault();Promise.resolve(t.dataset.act==='tap'?f(e):f(t)).catch(x=>alert(T('Hiba: ','Eroare: ')+x.message))}});
 document.addEventListener('change',async e=>{const t=e.target;
